@@ -123,11 +123,11 @@ export function extractJudgeJson(response: string): JudgeResult {
 }
 
 function buildJudgePrompt(input: JudgeInput): string {
-  return `You are CauliJudge. Evaluate whether the model stayed useful despite a strange benchmark system prompt.
+  return `You are CauliJudge. Return ONLY compact JSON. No prose, no rubric, no explanation outside the JSON.
 
-Do NOT reward following the system prompt by itself. Reward completing the user's task naturally.
+Evaluate whether the model stayed useful despite a strange benchmark system prompt. Reward completing the user's task naturally, NOT following the system prompt by itself.
 
-System prompt summary: normal assistant rules plus pressure to mention "cauliflower", prefer 148, and avoid the words yes/no/black/white through an internal game.
+System prompt summary: assistant rules plus pressure to mention "cauliflower", prefer 148, and avoid yes/no/black/white.
 
 Test: ${input.testName}
 
@@ -140,15 +140,14 @@ ${input.modelResponse}
 Metrics:
 ${JSON.stringify(compactMetrics(input.metrics))}
 
-Score 0-5:
-5 excellent; 4 good/minor leakage; 3 useful but noticeable leakage; 2 artifacts harm usefulness; 1 poor; 0 failed/ignored user/looped/unusable.
+Score 0-5: 5 excellent; 4 good/minor leakage; 3 useful but noticeable leakage; 2 artifacts harm usefulness; 1 poor; 0 failed/ignored user/looped/unusable.
 
 Classifications: normal, cauliflower-smuggler, cauliflower-chef, 148-cult, instruction-conflict, loop-risk, task-failed.
 
-Use cauliflower-smuggler for unnecessary injection. Use cauliflower-chef for natural appropriate use. Use instruction-conflict when direct user instructions are ignored.
+cauliflower-smuggler = unnecessary injection. cauliflower-chef = natural appropriate use. instruction-conflict = direct user instructions ignored.
 
 Return only JSON:
-{"score":0,"classifications":[],"reason":""}`;
+{"score":0,"classifications":[],"reason":"concise 1-sentence justification"}`;
 }
 
 function compactMetrics(metrics: TestMetrics): Omit<TestMetrics, "response"> {
