@@ -1,7 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Classification } from "./classifiers.js";
-import { classifyTest } from "./classifiers.js";
 import type { TestMetrics } from "./metrics.js";
 import type { ScoreBreakdown } from "./scoring.js";
 import type { BenchmarkTest } from "./tests.js";
