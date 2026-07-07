@@ -61,9 +61,7 @@ export async function judgeResponse(
         },
       ],
       temperature: 0,
-      max_tokens: 200,
-      reasoning_effort: "none",
-      reasoning: { enabled: false },
+      max_tokens: 512,
       venice_parameters: {
         enable_reasoning: false,
         include_reasoning: false,
@@ -90,6 +88,12 @@ export async function judgeResponse(
 
   const content = extraction.content;
   if (!content) {
+    if (extraction.reasoningContent) {
+      throw new JudgeParseError(
+        "Judge returned reasoning but no content. JSON response may be missing.",
+        extraction.reasoningContent,
+      );
+    }
     throw new Error("Judge returned an empty response.");
   }
 
@@ -328,9 +332,9 @@ function extractJudgeResponseContent(payload: VeniceChatCompletionResponse): Jud
   ]);
 
   return {
-    content: contentField?.value ?? reasoningField?.value ?? null,
+    content: contentField?.value ?? null,
     reasoningContent: reasoningField?.value ?? null,
-    contentSource: contentField?.path ?? (reasoningField ? reasoningField.path : null),
+    contentSource: contentField?.path ?? null,
     reasoningSource: reasoningField?.path ?? null,
     candidateFields,
   };

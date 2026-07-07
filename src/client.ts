@@ -146,6 +146,7 @@ function isAbortError(error: unknown): boolean {
 
 function isNetworkError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
+  if (error.name === "AggregateError") return true;
   return ["TypeError", "FetchError"].includes(error.name) || /fetch|network|socket|ECONN|ETIMEDOUT|ENOTFOUND/i.test(error.message);
 }
 

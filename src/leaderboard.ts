@@ -182,7 +182,7 @@ export async function writeSubmissionPackage(leaderboard: LeaderboardJson): Prom
       score: entry.score,
       classification: entry.classification,
       run_hash: entry.run_hash,
-      source: "community",
+      source: entry.source,
       reasoning_stability: entry.reasoning_stability,
     })),
   };

@@ -342,9 +342,9 @@ function printReasoningStabilitySummary(results: TestResult[]): void {
 
 function displayModel(model: string): string {
   if (DEFAULT_MODELS.includes(model as (typeof DEFAULT_MODELS)[number])) {
-    return model;
+    return `${model} (default)`;
   }
-  return model;
+  return `${model} (custom)`;
 }
 
 main().catch((error) => {
