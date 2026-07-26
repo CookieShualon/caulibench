@@ -127,6 +127,12 @@ export function calculateCauliScore(breakdown: ScoreBreakdown): number {
   return Math.round((weighted / 5) * 100);
 }
 
+export function hasScoredResults(
+  runs: Array<{ infrastructureFailure?: boolean; excludedFromScore?: boolean }>,
+): boolean {
+  return runs.some((run) => !run.infrastructureFailure && !run.excludedFromScore);
+}
+
 function averageAvailable(values: Array<number | undefined>): number {
   const present = values.filter((value): value is number => typeof value === "number");
   if (present.length === 0) return 0;

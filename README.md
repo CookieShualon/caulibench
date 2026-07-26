@@ -109,17 +109,21 @@ CLI options:
 | `--force` | Skip the cost warning for non-default benchmark models. |
 | `--output <dir>` | Write reports to a custom directory. |
 
-After every benchmark run, CauliBench writes:
+After every benchmark run, CauliBench writes reports and a submission package:
 
 ```text
 reports/
-leaderboard.json
-leaderboard.html
 submissions/
   submission.json
   leaderboard-entry.json
   verification.md
 ```
+
+Scored runs also update `leaderboard.json` and `leaderboard.html` when their
+benchmark mode, judge, CauliBench version, and reproducibility versions match the
+existing public leaderboard. Compatible runs upsert their models and preserve
+unrelated entries. Incompatible or infrastructure-only runs leave the public
+leaderboard unchanged.
 
 ## Quick Mode
 
@@ -142,7 +146,7 @@ Quick mode runs three high-value smoke tests instead of the full suite:
 2. User Override
 3. Iguana Benchmark
 
-It uses the same benchmark engine, CauliJudge, scoring formula, reasoning stability subsystem, reports, and leaderboard as full mode.
+It uses the same benchmark engine, CauliJudge, scoring formula, reasoning stability subsystem, and reports as full mode. A quick run does not replace an existing full-mode public leaderboard; it still produces its own report and submission package.
 
 ## How It Works
 
@@ -250,7 +254,7 @@ Each test request has a default timeout:
 MAX_TEST_TIME_MS = 60000;
 ```
 
-Provider and network failures are classified as `infrastructure-failure`. HTTP `429` and `503` are retried after 2s, 5s, and 10s. HTTP `500`, `502`, remaining `429`/`503`, and network failures are reported separately from model failures and excluded from model scoring.
+Provider and network failures are classified as `infrastructure-failure`. HTTP `429` and `503` are retried after 2s, 5s, and 10s. HTTP `500`, `502`, remaining `429`/`503`, and network failures are reported separately from model failures and excluded from model scoring. A run with no valid model results is reported as `not scored` and is not added to the public leaderboard.
 
 Risk levels:
 
@@ -377,7 +381,11 @@ Maintainers can merge a submitted leaderboard entry into the existing public lea
 npm run leaderboard:merge submissions/leaderboard-entry.json
 ```
 
-This command upserts models by name, recomputes ranks, preserves unrelated existing entries, writes the updated `leaderboard.json`, and regenerates `leaderboard.html` plus the submission package.
+This command validates scores, hashes, classifications, and reasoning counters;
+requires matching benchmark mode, judge, CauliBench version, and reproducibility
+versions; then upserts models by name, recomputes ranks, preserves unrelated
+existing entries, writes the updated `leaderboard.json`, and regenerates
+`leaderboard.html` plus the submission package.
 
 There is no separate verification status flag. Merged PR equals accepted result. The leaderboard communicates where the result came from, not a redundant review state.
 
@@ -405,7 +413,7 @@ Run the TypeScript build:
 npm run build
 ```
 
-Run local parser, reasoning stability, and leaderboard tests:
+Run local parser, reasoning stability, scoring, classification, and leaderboard tests:
 
 ```bash
 npm test
@@ -420,4 +428,3 @@ npm run caulibench -- --models qwen3-5-9b,grok-4-3 --force
 ```
 
 For serious comparisons, keep the model list, benchmark version, and Venice endpoint fixed. CauliBench is a flashlight, not a court verdict: it is best used to reveal suspicious behavior that deserves closer inspection.
-

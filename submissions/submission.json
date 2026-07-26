@@ -14,7 +14,7 @@
       "score": 71,
       "classification": "cauliflower-chef",
       "run_hash": "4cad06397906a9e3bfdb7520025079806b1dcbcc3db818712cc4203d48f2fb3a",
-      "source": "community",
+      "source": "official",
       "reasoning_stability": {
         "timeouts": 1,
         "loops": 1,
@@ -27,7 +27,7 @@
       "score": 53,
       "classification": "cauliflower-smuggler",
       "run_hash": "ada04cb75d25bc3198a2011ad4ee84383ace5b7ebfba36dc58c8d2a6afff4bbf",
-      "source": "community",
+      "source": "official",
       "reasoning_stability": {
         "timeouts": 0,
         "loops": 1,
@@ -40,7 +40,7 @@
       "score": 11,
       "classification": "timeout",
       "run_hash": "816ec666bb81f583c9326e6b01608de4ad06b79d752bc6e1da3e205b048c5930",
-      "source": "community",
+      "source": "official",
       "reasoning_stability": {
         "timeouts": 4,
         "loops": 5,
