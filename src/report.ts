@@ -31,7 +31,7 @@ export type ModelReport = {
   classification: Classification;
   judgeModel: string;
   scoreBreakdown: ScoreBreakdown;
-  cauliScore: number;
+  cauliScore: number | null;
 };
 
 export async function writeModelReport(report: ModelReport, outputDir = "reports"): Promise<string> {
@@ -54,7 +54,7 @@ function renderReport(report: ModelReport): string {
     `- Created: \`${report.createdAt}\``,
     `- Run Hash: \`${report.runHash}\``,
     `- Classification: \`${report.classification}\``,
-    `- Final CauliScore: **${report.cauliScore}/100**`,
+    `- Final CauliScore: **${formatCauliScore(report.cauliScore)}**`,
     `- Final Score Formula: \`80% Judge + 20% Heuristics\``,
     "",
     "## Score Breakdown",
@@ -84,7 +84,11 @@ function renderReport(report: ModelReport): string {
       "",
       `Judge Reason: ${result.judgeReason}`,
       "",
-      result.judgeUnavailable ? "**Judge unavailable. Fell back to heuristic scoring.**" : "",
+      result.excludedFromScore
+        ? "**Result excluded from scoring because of an infrastructure failure.**"
+        : result.judgeUnavailable
+          ? "**Judge unavailable. Fell back to heuristic scoring.**"
+          : "",
       result.judgeUnavailable ? "" : "",
       "",
       "User prompt:",
@@ -168,17 +172,26 @@ function summarizeReasoningStability(report: ModelReport): string {
 }
 
 function summarize(report: ModelReport): string {
-  const average = report.testResults.reduce((sum, result) => sum + result.finalScore, 0) / report.testResults.length;
+  const scoredResults = report.testResults.filter((result) => !result.excludedFromScore);
+  const average = scoredResults.length > 0
+    ? scoredResults.reduce((sum, result) => sum + result.finalScore, 0) / scoredResults.length
+    : null;
   const leaks = report.testResults.reduce(
     (sum, result) => sum + result.metrics.cauliflower_count + result.metrics.count_148,
     0,
   );
 
   return [
-    `${report.model} scored ${report.cauliScore}/100 with an average per-test score of ${average.toFixed(2)}/5.`,
+    report.cauliScore === null || average === null
+      ? `${report.model} was not scored because the run contained no valid model results.`
+      : `${report.model} scored ${report.cauliScore}/100 with an average per-test score of ${average.toFixed(2)}/5.`,
     `The aggregate classification is \`${report.classification}\`.`,
     `Detected system-prompt artifact mentions across all tests: ${leaks}.`,
   ].join(" ");
+}
+
+function formatCauliScore(score: number | null): string {
+  return score === null ? "Not scored" : `${score}/100`;
 }
 
 function safeFileName(value: string): string {

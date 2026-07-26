@@ -1,6 +1,14 @@
 {
   "generated_at": "2026-06-26T15:50:45.743Z",
+  "caulibench_version": "0.2.0",
   "benchmark_mode": "full",
+  "judge_model": "deepseek-v3.2",
+  "reproducibility": {
+    "benchmark_version": "0.2.0",
+    "judge_version": "caulijudge-1",
+    "reasoning_stability_version": "reasoning-stability-1",
+    "test_suite_version": "test-suite-1"
+  },
   "entries": [
     {
       "model": "claude-sonnet-4-6",

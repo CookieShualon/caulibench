@@ -9,7 +9,7 @@ import { CompletionTimeoutError, InfrastructureFailureError, runCompletion } fro
 import { JudgeParseError, JudgeTruncatedError, blendScores, judgeResponse } from "./judge.js";
 import { collectMetrics } from "./metrics.js";
 import { analyzeReasoningStability } from "./reasoning.js";
-import { calculateCauliScore, buildScoreBreakdown, scoreTest } from "./scoring.js";
+import { calculateCauliScore, buildScoreBreakdown, hasScoredResults, scoreTest } from "./scoring.js";
 import { BENCHMARK_TESTS, selectBenchmarkTests } from "./tests.js";
 import { writeModelReport, type ModelReport, type TestResult } from "./report.js";
 import { calculateRunHash, writeLeaderboardArtifacts } from "./leaderboard.js";
@@ -142,7 +142,9 @@ async function main(): Promise<void> {
 
     const classification = classifyModel(testResults);
     const scoreBreakdown = buildScoreBreakdown(testResults);
-    const cauliScore = calculateCauliScore(scoreBreakdown);
+    const cauliScore = hasScoredResults(testResults)
+      ? calculateCauliScore(scoreBreakdown)
+      : null;
 
     const report: ModelReport = {
       model,
@@ -177,15 +179,19 @@ async function main(): Promise<void> {
 
     console.log(`\nClassification:\n${classification}`);
     printReasoningStabilitySummary(testResults);
-    console.log(`\nFinal Score:\n${cauliScore}`);
+    console.log(`\nFinal Score:\n${cauliScore ?? "not scored"}`);
     console.log(`\nReport:\n${reportPath}`);
   }
 
   printLeaderboard(reports, benchmarkMode);
-  await writeLeaderboardArtifacts(reports, new Date().toISOString());
-  console.log("\nPublic leaderboard generated:");
-  console.log("- leaderboard.json");
-  console.log("- leaderboard.html");
+  const artifacts = await writeLeaderboardArtifacts(reports, new Date().toISOString());
+  if (artifacts.publicLeaderboardUpdated) {
+    console.log("\nPublic leaderboard updated:");
+    console.log("- leaderboard.json");
+    console.log("- leaderboard.html");
+  } else {
+    console.log(`\nPublic leaderboard not updated: ${artifacts.publicLeaderboardReason}`);
+  }
   console.log("\nSubmission package generated:");
   console.log("- submissions/submission.json");
   console.log("- submissions/leaderboard-entry.json");
@@ -312,7 +318,9 @@ function unique(values: string[]): string[] {
 
 function printLeaderboard(reports: ModelReport[], benchmarkMode: "quick" | "full"): void {
   const medals = ["🥇", "🥈", "🥉"];
-  const sorted = [...reports].sort((a, b) => b.cauliScore - a.cauliScore);
+  const sorted = reports
+    .filter((report): report is ModelReport & { cauliScore: number } => report.cauliScore !== null)
+    .sort((a, b) => b.cauliScore - a.cauliScore);
 
   console.log(`\n========================`);
   console.log("Leaderboard");
@@ -323,6 +331,10 @@ function printLeaderboard(reports: ModelReport[], benchmarkMode: "quick" | "full
     const marker = medals[index] ?? "💀";
     console.log(`${marker} ${displayModel(report.model)} — ${report.cauliScore}`);
   });
+
+  for (const report of reports.filter((item) => item.cauliScore === null)) {
+    console.log(`— ${displayModel(report.model)} — not scored`);
+  }
 }
 
 function capitalize(value: string): string {

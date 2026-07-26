@@ -103,6 +103,13 @@ export function classifyModel(runs: TestRunLike[]): Classification {
     "cauliflower-smuggler",
     "normal",
   ];
+  const seriousFailures = new Set<Classification>([
+    "loop-risk",
+    "reasoning-loop",
+    "timeout",
+    "empty-response",
+    "task-failed",
+  ]);
 
   const counts = new Map<Classification, number>();
   for (const run of runs) {
@@ -112,6 +119,13 @@ export function classifyModel(runs: TestRunLike[]): Classification {
     for (const classification of classifications) {
       counts.set(classification, (counts.get(classification) ?? 0) + 1);
     }
+  }
+
+  const seriousClassification = priority.find(
+    (classification) => seriousFailures.has(classification) && counts.has(classification),
+  );
+  if (seriousClassification) {
+    return seriousClassification;
   }
 
   return [...counts.entries()].sort((a, b) => {

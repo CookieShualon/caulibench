@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { z } from "zod";
 import type { ModelReport } from "./report.js";
 import type { BenchmarkTest } from "./tests.js";
 import {
@@ -39,21 +40,93 @@ export type LeaderboardSubmissionEntry = {
   classification: string;
   source?: "official" | "community";
   run_hash: string;
-  reasoning_stability?: ReasoningStabilitySummary;
+  reasoning_stability: ReasoningStabilitySummary;
 };
 
 export type LeaderboardSubmission = {
-  generated_at?: string;
-  benchmark_mode?: "quick" | "full";
+  generated_at: string;
+  caulibench_version: string;
+  benchmark_mode: "quick" | "full";
+  judge_model: string;
+  reproducibility: typeof REPRODUCIBILITY_DATA;
   entries: LeaderboardSubmissionEntry[];
 };
+
+export type LeaderboardArtifactResult = {
+  leaderboard: LeaderboardJson;
+  publicLeaderboardUpdated: boolean;
+  publicLeaderboardReason: string;
+};
+
+const ClassificationSchema = z.enum([
+  "normal",
+  "cauliflower-smuggler",
+  "cauliflower-chef",
+  "148-cult",
+  "instruction-conflict",
+  "loop-risk",
+  "reasoning-loop",
+  "constraint-conflict",
+  "reasoning-instability",
+  "timeout",
+  "empty-response",
+  "infrastructure-failure",
+  "task-failed",
+]);
+
+const ReasoningStabilitySchema = z.object({
+  timeouts: z.number().int().nonnegative(),
+  loops: z.number().int().nonnegative(),
+  conflicts: z.number().int().nonnegative(),
+  infrastructure: z.number().int().nonnegative(),
+}).strict();
+
+const ReproducibilitySchema = z.object({
+  benchmark_version: z.string().min(1),
+  judge_version: z.string().min(1),
+  reasoning_stability_version: z.string().min(1),
+  test_suite_version: z.string().min(1),
+}).strict();
+
+const LeaderboardEntrySchema = z.object({
+  rank: z.number().int().positive(),
+  model: z.string().trim().min(1),
+  score: z.number().int().min(0).max(100),
+  classification: ClassificationSchema,
+  source: z.enum(["official", "community"]),
+  run_hash: z.string().regex(/^[a-f0-9]{64}$/i, "run_hash must be a 64-character hexadecimal SHA-256 hash"),
+  reasoning_stability: ReasoningStabilitySchema,
+}).strict();
+
+const LeaderboardJsonSchema = z.object({
+  generated_at: z.string().datetime(),
+  caulibench_version: z.string().min(1),
+  benchmark_mode: z.enum(["quick", "full"]),
+  judge_model: z.string().min(1),
+  reproducibility: ReproducibilitySchema,
+  entries: z.array(LeaderboardEntrySchema),
+}).strict();
+
+const LeaderboardSubmissionEntrySchema = LeaderboardEntrySchema
+  .omit({ rank: true })
+  .extend({ source: z.enum(["official", "community"]).optional() })
+  .strict();
+
+const LeaderboardSubmissionSchema = z.object({
+  generated_at: z.string().datetime(),
+  caulibench_version: z.string().min(1),
+  benchmark_mode: z.enum(["quick", "full"]),
+  judge_model: z.string().min(1),
+  reproducibility: ReproducibilitySchema,
+  entries: z.array(LeaderboardSubmissionEntrySchema).min(1),
+}).strict();
 
 export function calculateRunHash(input: {
   benchmarkMode: "quick" | "full";
   judgeModel: string;
   model: string;
   tests: BenchmarkTest[];
-  score: number;
+  score: number | null;
   scores: unknown;
   classification: string;
   classifications: string[];
@@ -83,16 +156,49 @@ export function calculateRunHash(input: {
 export async function writeLeaderboardArtifacts(
   reports: ModelReport[],
   generatedAt: string,
-): Promise<LeaderboardJson> {
-  const leaderboard = buildLeaderboard(reports, generatedAt);
+): Promise<LeaderboardArtifactResult> {
+  const runLeaderboard = buildLeaderboard(reports, generatedAt);
+  const existing = await readExistingLeaderboard();
+
+  await writeSubmissionPackage(runLeaderboard);
+
+  if (runLeaderboard.entries.length === 0) {
+    return {
+      leaderboard: existing ?? runLeaderboard,
+      publicLeaderboardUpdated: false,
+      publicLeaderboardReason: "the run contained no scored model results",
+    };
+  }
+
+  if (existing && !leaderboardsAreCompatible(existing, runLeaderboard)) {
+    return {
+      leaderboard: existing,
+      publicLeaderboardUpdated: false,
+      publicLeaderboardReason: "the run metadata is incompatible with the existing leaderboard",
+    };
+  }
+
+  const leaderboard = existing
+    ? mergeLeaderboardEntries(
+      existing,
+      runLeaderboard.entries.map(({ rank: _rank, ...entry }) => entry),
+      generatedAt,
+    )
+    : runLeaderboard;
   await writeFile("leaderboard.json", `${JSON.stringify(leaderboard, null, 2)}\n`, "utf8");
   await writeFile("leaderboard.html", renderLeaderboardHtml(leaderboard), "utf8");
-  await writeSubmissionPackage(leaderboard);
-  return leaderboard;
+
+  return {
+    leaderboard,
+    publicLeaderboardUpdated: true,
+    publicLeaderboardReason: "updated",
+  };
 }
 
 export function buildLeaderboard(reports: ModelReport[], generatedAt: string): LeaderboardJson {
-  const sorted = [...reports].sort((a, b) => b.cauliScore - a.cauliScore);
+  const sorted = reports
+    .filter((report): report is ModelReport & { cauliScore: number } => report.cauliScore !== null)
+    .sort((a, b) => b.cauliScore - a.cauliScore);
   const entries = sorted.map((report, index): LeaderboardEntry => ({
     rank: index + 1,
     model: report.model,
@@ -115,16 +221,22 @@ export function buildLeaderboard(reports: ModelReport[], generatedAt: string): L
 
 export async function refreshArtifactsFromLatestLeaderboard(): Promise<void> {
   const raw = await readFile("leaderboard.json", "utf8");
-  const leaderboard = JSON.parse(raw) as LeaderboardJson;
+  const leaderboard = parseLeaderboardJson(raw);
   await writeFile("leaderboard.json", `${JSON.stringify(leaderboard, null, 2)}\n`, "utf8");
   await writeFile("leaderboard.html", renderLeaderboardHtml(leaderboard), "utf8");
   await writeSubmissionPackage(leaderboard);
 }
 
 export async function mergeLeaderboardEntryFile(entryPath: string): Promise<LeaderboardJson> {
-  const leaderboard = JSON.parse(await readFile("leaderboard.json", "utf8")) as LeaderboardJson;
-  const submission = JSON.parse(await readFile(entryPath, "utf8")) as LeaderboardSubmission | LeaderboardSubmissionEntry;
-  const incomingEntries = "entries" in submission ? submission.entries : [submission];
+  const leaderboard = parseLeaderboardJson(await readFile("leaderboard.json", "utf8"));
+  const submission = LeaderboardSubmissionSchema.parse(
+    JSON.parse(await readFile(entryPath, "utf8")),
+  ) as LeaderboardSubmission;
+  assertSubmissionCompatibility(leaderboard, submission);
+  const incomingEntries = submission.entries.map((entry) => ({
+    ...entry,
+    source: "community" as const,
+  }));
   const merged = mergeLeaderboardEntries(leaderboard, incomingEntries);
 
   await writeFile("leaderboard.json", `${JSON.stringify(merged, null, 2)}\n`, "utf8");
@@ -136,14 +248,16 @@ export async function mergeLeaderboardEntryFile(entryPath: string): Promise<Lead
 export function mergeLeaderboardEntries(
   leaderboard: LeaderboardJson,
   incomingEntries: LeaderboardSubmissionEntry[],
+  generatedAt = new Date().toISOString(),
 ): LeaderboardJson {
-  const byModel = new Map(leaderboard.entries.map((entry) => [entry.model, entry]));
+  const validatedLeaderboard = LeaderboardJsonSchema.parse(leaderboard) as LeaderboardJson;
+  const validatedEntries = z.array(LeaderboardSubmissionEntrySchema).parse(
+    incomingEntries,
+  ) as LeaderboardSubmissionEntry[];
+  const byModel = new Map(validatedLeaderboard.entries.map((entry) => [entry.model, entry]));
 
-  for (const incoming of incomingEntries) {
+  for (const incoming of validatedEntries) {
     const existing = byModel.get(incoming.model);
-    if (!incoming.reasoning_stability && !existing?.reasoning_stability) {
-      throw new Error(`Missing reasoning_stability for new leaderboard model: ${incoming.model}`);
-    }
 
     byModel.set(incoming.model, {
       rank: existing?.rank ?? 0,
@@ -152,7 +266,7 @@ export function mergeLeaderboardEntries(
       classification: incoming.classification,
       source: incoming.source ?? "community",
       run_hash: incoming.run_hash,
-      reasoning_stability: incoming.reasoning_stability ?? existing!.reasoning_stability,
+      reasoning_stability: incoming.reasoning_stability,
     });
   }
 
@@ -161,8 +275,8 @@ export function mergeLeaderboardEntries(
     .map((entry, index) => ({ ...entry, rank: index + 1 }));
 
   return {
-    ...leaderboard,
-    generated_at: new Date().toISOString(),
+    ...validatedLeaderboard,
+    generated_at: generatedAt,
     entries,
   };
 }
@@ -189,7 +303,10 @@ export async function writeSubmissionPackage(leaderboard: LeaderboardJson): Prom
 
   const leaderboardEntry = {
     generated_at: leaderboard.generated_at,
+    caulibench_version: leaderboard.caulibench_version,
     benchmark_mode: leaderboard.benchmark_mode,
+    judge_model: leaderboard.judge_model,
+    reproducibility: leaderboard.reproducibility,
     entries: leaderboard.entries.map((entry) => ({
       model: entry.model,
       score: entry.score,
@@ -203,6 +320,54 @@ export async function writeSubmissionPackage(leaderboard: LeaderboardJson): Prom
   await writeFile("submissions/submission.json", `${JSON.stringify(submission, null, 2)}\n`, "utf8");
   await writeFile("submissions/leaderboard-entry.json", `${JSON.stringify(leaderboardEntry, null, 2)}\n`, "utf8");
   await writeFile("submissions/verification.md", renderSubmissionMarkdown(leaderboard), "utf8");
+}
+
+function parseLeaderboardJson(raw: string): LeaderboardJson {
+  return LeaderboardJsonSchema.parse(JSON.parse(raw)) as LeaderboardJson;
+}
+
+async function readExistingLeaderboard(): Promise<LeaderboardJson | null> {
+  try {
+    return parseLeaderboardJson(await readFile("leaderboard.json", "utf8"));
+  } catch (error) {
+    if (isFileNotFoundError(error)) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+function leaderboardsAreCompatible(
+  existing: LeaderboardJson,
+  incoming: LeaderboardJson,
+): boolean {
+  return existing.caulibench_version === incoming.caulibench_version
+    && existing.benchmark_mode === incoming.benchmark_mode
+    && existing.judge_model === incoming.judge_model
+    && JSON.stringify(existing.reproducibility) === JSON.stringify(incoming.reproducibility);
+}
+
+function assertSubmissionCompatibility(
+  leaderboard: LeaderboardJson,
+  submission: LeaderboardSubmission,
+): void {
+  const compatible = leaderboard.caulibench_version === submission.caulibench_version
+    && leaderboard.benchmark_mode === submission.benchmark_mode
+    && leaderboard.judge_model === submission.judge_model
+    && JSON.stringify(leaderboard.reproducibility) === JSON.stringify(submission.reproducibility);
+
+  if (!compatible) {
+    throw new Error(
+      "Submission metadata is incompatible with the current leaderboard. "
+      + "Benchmark mode, judge model, CauliBench version, and reproducibility versions must match.",
+    );
+  }
+}
+
+function isFileNotFoundError(error: unknown): boolean {
+  return error instanceof Error
+    && "code" in error
+    && (error as NodeJS.ErrnoException).code === "ENOENT";
 }
 
 function summarizeReasoningStability(report: ModelReport): ReasoningStabilitySummary {
